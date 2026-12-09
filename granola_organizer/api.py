@@ -82,8 +82,17 @@ def to_api_datetime(value: Optional[str]) -> Optional[str]:
     return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# 50 entries a page; 2,000 pages is far beyond any real meeting.
+MAX_TRANSCRIPT_PAGES = 2000
+
+
 class GranolaAPIError(RuntimeError):
     """Raised when the API cannot be reached or returns an unusable response."""
+
+
+class TranscriptTooLarge(GranolaAPIError):
+    """HTTP 413 TRANSCRIPT_TOO_LARGE: the transcript must be read in pages
+    from /notes/{id}/transcript (Granola API change seen 2026-09-24 onward)."""
 
 
 class MissingAPIKey(GranolaAPIError):
@@ -257,6 +266,17 @@ class GranolaAPI:
                     time.sleep(1.0 + attempt)
                     last_exc = exc
                     continue
+                if exc.code == 413:
+                    try:
+                        body = exc.read().decode("utf-8", "replace")
+                    except Exception:
+                        body = ""
+                    try:
+                        err_code = (json.loads(body) or {}).get("code")
+                    except Exception:
+                        err_code = None
+                    if err_code == "TRANSCRIPT_TOO_LARGE":
+                        raise TranscriptTooLarge(f"HTTP 413 for {path}") from exc
                 raise GranolaAPIError(f"HTTP {exc.code} for {path}") from exc
             except Exception as exc:  # network hiccups, timeouts, bad JSON
                 last_exc = exc
@@ -310,7 +330,40 @@ class GranolaAPI:
     def get_note(self, note_id: str, with_transcript: bool = True) -> Optional[Dict[str, Any]]:
         """Fetch one note in full. Returns None if the note is not retrievable."""
         suffix = "?include=transcript" if with_transcript else ""
-        return self._request(f"/notes/{note_id}{suffix}")
+        try:
+            return self._request(f"/notes/{note_id}{suffix}")
+        except TranscriptTooLarge:
+            note = self._request(f"/notes/{note_id}")
+            if note is None:
+                # It existed a moment ago; error so the next poll retries it.
+                raise GranolaAPIError(f"Note {note_id} vanished mid-fetch")
+            note["transcript"] = self.get_transcript_pages(note_id)
+            return note
+
+    def get_transcript_pages(self, note_id: str) -> List[Dict[str, Any]]:
+        """Read a long transcript in pages from /notes/{id}/transcript.
+
+        Raises GranolaAPIError rather than return a partial transcript, so a
+        failed page is retried on the next poll instead of written truncated.
+        """
+        entries: List[Dict[str, Any]] = []
+        cursor: Optional[str] = None
+        seen_cursors = set()
+        for _page in range(MAX_TRANSCRIPT_PAGES):
+            path = f"/notes/{note_id}/transcript"
+            if cursor:
+                path += "?" + urllib.parse.urlencode({"cursor": cursor})
+            payload = self._request(path)
+            if payload is None:
+                raise GranolaAPIError(f"Transcript pages vanished for {note_id}")
+            entries.extend(payload.get("transcript") or [])
+            if not payload.get("hasMore"):
+                return entries
+            cursor = payload.get("cursor")
+            if not cursor or cursor in seen_cursors:
+                raise GranolaAPIError(f"Transcript paging stalled for {note_id}")
+            seen_cursors.add(cursor)
+        raise GranolaAPIError(f"Transcript for {note_id} exceeded {MAX_TRANSCRIPT_PAGES} pages")
 
     def get_meeting(self, note_id: str, with_transcript: bool = True) -> Optional[Meeting]:
         """Fetch one note and normalize it to a Meeting."""
