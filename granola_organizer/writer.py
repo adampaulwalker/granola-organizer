@@ -121,21 +121,53 @@ def resolve_path(folder: Path, meeting: Meeting) -> Path:
     return disambiguated
 
 
-def _speaker_label(entry: Dict[str, Any], me: str = DEFAULT_OWN_NAME) -> str:
+def _speaker_label(
+    entry: Dict[str, Any],
+    me: str = DEFAULT_OWN_NAME,
+    sole_guest: Optional[str] = None,
+    known_names: Optional[List[str]] = None,
+) -> str:
     """Best available name for a transcript line.
 
-    Granola names the other party on many one-to-one calls but collapses every
-    non-owner voice into `them` on group calls, where no per-speaker labels are
-    provided. Falls back accordingly rather than inventing attribution.
+    Granola names the other party on some lines and leaves the rest as `them`,
+    and its voice matching can name someone who was not on the call (incident
+    2026-12-09: Anastasiia's lines labelled "Laura Fischer Esq."). So:
+    - with exactly one outside attendee, every non-owner line is that person;
+    - otherwise a Granola name is kept only if it matches an attendee name.
     """
     sp = entry.get("speaker") or {}
     if sp.get("attribution") == "me":
         return me
-    return sp.get("name") or sp.get("diarization_label") or "Them"
+    if sole_guest:
+        return sole_guest
+    name = (sp.get("name") or "").strip()
+    if name and known_names is not None:
+        wanted = name.lower()
+        if not any(wanted == n.lower() for n in known_names if n):
+            name = ""
+    return name or sp.get("diarization_label") or "Them"
 
 
-def render(meeting: Meeting, own_name: str = DEFAULT_OWN_NAME) -> str:
+def _sole_guest(meeting: Meeting, own_emails: Optional[List[str]]) -> Optional[str]:
+    """Name of the only outside attendee, if there is exactly one with a name."""
+    own = {e.lower() for e in (own_emails or [])}
+    guests = [
+        (e, n) for e, n in zip(meeting.attendee_emails, meeting.attendee_names)
+        if e and e.lower() not in own and not e.endswith("group.calendar.google.com")
+    ]
+    if len(guests) == 1 and guests[0][1].strip():
+        return guests[0][1].strip()
+    return None
+
+
+def render(
+    meeting: Meeting,
+    own_name: str = DEFAULT_OWN_NAME,
+    own_emails: Optional[List[str]] = None,
+) -> str:
     """Produce the full markdown document for a meeting."""
+    sole_guest = _sole_guest(meeting, own_emails) if own_emails else None
+    known_names = [n for n in meeting.attendee_names if n] if own_emails else None
     local = meeting_local_time(meeting)
 
     others = [
@@ -185,7 +217,7 @@ def render(meeting: Meeting, own_name: str = DEFAULT_OWN_NAME) -> str:
             if start and first:
                 offset = int((start - first).total_seconds())
                 stamp = f"[{offset // 60:02d}:{offset % 60:02d}] "
-            lines.append(f"{stamp}**{_speaker_label(entry, own_name)}:** {text}")
+            lines.append(f"{stamp}**{_speaker_label(entry, own_name, sole_guest, known_names)}:** {text}")
             lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"

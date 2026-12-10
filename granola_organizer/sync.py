@@ -175,6 +175,7 @@ class Syncer:
         ).hexdigest()[:12]
         owners = list(own_emails) if own_emails is not None else self._discover_owner()
         self.router = Router(rmap, self.root, own_emails=owners)
+        self.own_emails = [e.lower() for e in (owners or [])]
         # Label for the account holder's own transcript lines.
         self.own_name = str(load_json(SETTINGS_FILE, {}).get("own_name") or "Me")
         self.state: Dict[str, Any] = load_json(STATE_FILE, {"notes": {}, "watermark": None})
@@ -267,7 +268,7 @@ class Syncer:
         if decision.quarantined:
             stats.quarantined += 1
 
-        text = render(meeting, own_name=self.own_name)
+        text = render(meeting, own_name=self.own_name, own_emails=self.own_emails)
         digest = content_hash(text)
         path = resolve_path(Path(decision.folder), meeting)
 
