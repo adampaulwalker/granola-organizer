@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 from .api import DATA_DIR, GranolaAPI, Meeting, note_to_meeting
+from .writer import RENDER_VERSION
 from .routing import ROUTING_LOGIC_VERSION, Outcome, Router, RoutingDecision
 from .writer import content_hash, existing_note_id, render, resolve_path, write_atomic
 
@@ -170,7 +171,7 @@ class Syncer:
         # new fingerprint while ignoring the new behaviour, permanently marking
         # those notes as up to date.
         self.routing_version = hashlib.sha256(
-            (json.dumps(rmap, sort_keys=True) + f"|logic={ROUTING_LOGIC_VERSION}")
+            (json.dumps(rmap, sort_keys=True) + f"|logic={ROUTING_LOGIC_VERSION}|render={RENDER_VERSION}")
             .encode("utf-8")
         ).hexdigest()[:12]
         owners = list(own_emails) if own_emails is not None else self._discover_owner()

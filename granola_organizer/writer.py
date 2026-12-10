@@ -121,6 +121,11 @@ def resolve_path(folder: Path, meeting: Meeting) -> Path:
     return disambiguated
 
 
+# Bump whenever the rendered markdown changes, so every saved file is
+# re-rendered on the next run (2: speaker names from the invite, 2026-12-09).
+RENDER_VERSION = 2
+
+
 def _speaker_label(
     entry: Dict[str, Any],
     me: str = DEFAULT_OWN_NAME,
